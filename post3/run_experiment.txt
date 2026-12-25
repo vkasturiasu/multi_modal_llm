@@ -1,0 +1,40 @@
+"""Screenshot vs pasted text: compare tokens and number accuracy on Claude.
+
+Run on your own machine:
+  pip install anthropic
+  export ANTHROPIC_API_KEY=...   (your key, from console.anthropic.com)
+  python run_experiment.py popcorn_label.png popcorn_label.txt
+"""
+import base64, re, sys
+import anthropic
+
+MODEL = "claude-sonnet-5-6"   # change if you like
+QUESTION = ("List every number in this content exactly as written, with what it refers to, "
+            "one per line.")
+
+img_path, txt_path = sys.argv[1], sys.argv[2]
+text = open(txt_path).read()
+img_b64 = base64.standard_b64encode(open(img_path, "rb").read()).decode()
+client = anthropic.Anthropic()
+
+def ask(content):
+    msgs = [{"role": "user", "content": content}]
+    counted = client.messages.count_tokens(model=MODEL, messages=msgs).input_tokens
+    r = client.messages.create(model=MODEL, max_tokens=8000, messages=msgs)
+    # the reply can start with a thinking block, so keep only the text blocks
+    answer = "".join(b.text for b in r.content if b.type == "text")
+    if r.stop_reason != "end_turn":
+        print(f"warning: stop_reason={r.stop_reason}, answer may be incomplete")
+    return counted, r.usage.input_tokens, r.usage.output_tokens, answer
+
+image_run = ask([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": img_b64}},
+                 {"type": "text", "text": QUESTION}])
+text_run = ask([{"type": "text", "text": text + "\n\n" + QUESTION}])
+
+truth = set(re.findall(r"[\d][\d,.\-]*\d|\d", text))
+for name, (counted, inp, out, answer) in [("Screenshot", image_run), ("Pasted text", text_run)]:
+    found = set(re.findall(r"[\d][\d,.\-]*\d|\d", answer))
+    missed = sorted(truth - found)
+    print(f"\n== {name} ==")
+    print(f"input tokens: {inp}  output tokens: {out}")
+    print(f"numbers matched: {len(truth & found)}/{len(truth)}  missed/changed: {missed[:10]}")
